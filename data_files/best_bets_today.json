@@ -1,13 +1,13 @@
 {
   "meta": {
     "sport": "Darts",
-    "generated_at": "2026-12-01T20:31:58.643035+00:00",
+    "generated_at": "2026-12-02T04:05:46.836612+00:00",
     "model_version": "1.0.0",
     "season": "2026",
     "status": "no_picks",
     "tier_definition": "edge-v1",
     "lookahead_days": 7,
-    "source_commit": "4bc9d42a2d1607e15ea8f7e52bb884d174544b17",
+    "source_commit": "af30c648856397aeec77a9f74f836526902d91c6",
     "total_bets": 0
   },
   "bets": []
