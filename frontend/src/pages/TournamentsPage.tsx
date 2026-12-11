@@ -1,4 +1,5 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
+import { useNavigate, useParams } from "react-router-dom";
 import { useApi } from "../hooks/useApi";
 import { api } from "../api/client";
 import { Tabs } from "../components/controls/Tabs";
@@ -9,7 +10,30 @@ import type { Tournament, TournamentResult } from "../types";
 export default function TournamentsPage() {
   const { data: tournaments } = useApi(() => api.tournaments(), []);
   const [tierFilter, setTierFilter] = useState("All");
+  const [activeTab, setActiveTab] = useState("all");
   const [selectedId, setSelectedId] = useState<number | null>(null);
+
+  // Deep links: /tournaments/:tournamentId opens the detail tab; in-page
+  // selections navigate so the URL always names the tournament.
+  const navigate = useNavigate();
+  const { tournamentId } = useParams();
+  const routeTournamentId =
+    tournamentId != null && /^\d+$/.test(tournamentId) ? Number(tournamentId) : null;
+
+  useEffect(() => {
+    if (routeTournamentId == null) return;
+    setActiveTab("detail");
+    setSelectedId(routeTournamentId);
+  }, [routeTournamentId]);
+
+  const selectTournament = (id: number | null) => {
+    navigate(id == null ? "/tournaments" : `/tournaments/${id}`);
+    if (id != null) {
+      setActiveTab("detail");
+      setSelectedId(id);
+    }
+  };
+
   const { data: selected } = useApi(
     () => selectedId ? api.tournament(selectedId) : Promise.resolve(null),
     [selectedId]
@@ -51,7 +75,7 @@ export default function TournamentsPage() {
       </div>
       <hr className="divider" />
 
-      <Tabs tabs={tabs}>
+      <Tabs tabs={tabs} active={activeTab} onChange={setActiveTab}>
         <TabPanel tabKey="all" active={tabs[0].key}>
           <AllTournamentsTab
             tournaments={filtered}
@@ -65,7 +89,7 @@ export default function TournamentsPage() {
             selected={selected ?? null}
             results={results ?? []}
             selectedId={selectedId}
-            onSelect={setSelectedId}
+            onSelect={selectTournament}
           />
         </TabPanel>
       </Tabs>

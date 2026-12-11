@@ -1,4 +1,8 @@
-const BASE = "http://127.0.0.1:8001/api/v1";
+// The read-only FastAPI service that serves every payload. In production
+// the value is baked at build time from VITE_API_BASE (the Render URL); the
+// localhost default keeps `npm run dev` working out of the box.
+const BASE = (import.meta.env.VITE_API_BASE as string | undefined)
+  ?? "http://127.0.0.1:8001/api/v1";
 
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(`${BASE}${path}`);

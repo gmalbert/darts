@@ -15,11 +15,22 @@ export default function App() {
       <Routes>
         <Route element={<Shell />}>
           <Route path="/" element={<HomePage />} />
-          <Route path="/players" element={<PlayersPage />} />
-          <Route path="/matches" element={<MatchesPage />} />
-          <Route path="/tournaments" element={<TournamentsPage />} />
+          <Route path="/players/:playerId?" element={<PlayersPage />} />
+          <Route path="/matches/:matchId?" element={<MatchesPage />} />
+          <Route path="/tournaments/:tournamentId?" element={<TournamentsPage />} />
           <Route path="/odds" element={<OddsPage />} />
           <Route path="/tools" element={<ToolsPage />} />
+          <Route
+            path="*"
+            element={
+              <div className="empty-state" style={{ padding: "4rem 1rem", textAlign: "center" }}>
+                <h2>404 — Page not found</h2>
+                <p>
+                  <a href="/">Return to BullzIQ home</a>
+                </p>
+              </div>
+            }
+          />
         </Route>
       </Routes>
     </BrowserRouter>

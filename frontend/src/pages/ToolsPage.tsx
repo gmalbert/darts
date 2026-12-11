@@ -1,11 +1,16 @@
-import { useState, useEffect } from "react";
+import { lazy, Suspense, useState, useEffect } from "react";
 import { useApi } from "../hooks/useApi";
 import { api } from "../api/client";
 import { BettingOracleFooter } from "../components/legal/Footer";
-import { PoissonDistChart } from "../components/charts/PoissonDistChart";
 import { formatAmericanOdds } from "../utils/formatters";
 import { calculateEdge, formatAdjustedProbability, prob180sOver, prob180sUnder, expected180sInMatch } from "../utils/calculators";
 import type { Player } from "../types";
+
+// Plotly is ~5 MB, so the Poisson chart — the only plotly consumer — loads on
+// demand. Visitors who never open the 180s calculator never download it.
+const PoissonDistChart = lazy(() =>
+  import("../components/charts/PoissonDistChart").then((m) => ({ default: m.PoissonDistChart }))
+);
 
 function edgeBadgeClass(edge: number): string {
   if (edge >= 5) return "badge badge-edge-high";
@@ -450,11 +455,13 @@ export default function ToolsPage() {
                 </div>
 
                 <div className="card" style={{ marginTop: 12 }}>
-                  <PoissonDistChart
-                    mu={s180Mu}
-                    line={s180Line}
-                    playerName={s180PlayerObj?.name ?? ""}
-                  />
+                  <Suspense fallback={<div className="empty-state">Loading chart…</div>}>
+                    <PoissonDistChart
+                      mu={s180Mu}
+                      line={s180Line}
+                      playerName={s180PlayerObj?.name ?? ""}
+                    />
+                  </Suspense>
                 </div>
 
                 <div className="info-box" style={{ marginTop: 8 }}>

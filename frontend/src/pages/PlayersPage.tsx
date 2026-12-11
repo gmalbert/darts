@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
+import { useNavigate, useParams } from "react-router-dom";
 import { useApi } from "../hooks/useApi";
 import { api } from "../api/client";
 import { Tabs } from "../components/controls/Tabs";
@@ -18,6 +19,13 @@ export default function PlayersPage() {
   const [selectedPlayer, setSelectedPlayer] = useState<Player | null>(null);
   const [p1, setP1] = useState<Player | null>(null);
   const [p2, setP2] = useState<Player | null>(null);
+
+  // Deep links: /players/:playerId opens that player's profile tab, and
+  // every in-page selection navigates so the URL always names the player.
+  const navigate = useNavigate();
+  const { playerId } = useParams();
+  const routePlayerId =
+    playerId != null && /^\d+$/.test(playerId) ? Number(playerId) : null;
 
   const selectedPlayerId = selectedPlayer?.id ?? null;
 
@@ -72,6 +80,15 @@ export default function PlayersPage() {
     setSelectedPlayer(rankedPlayers[0]);
   }, [rankedPlayers, selectedPlayer]);
 
+  // Route-driven selection: a deep link chooses the profile tab and its player
+  // once the roster is available; navigating away clears the override.
+  useEffect(() => {
+    if (routePlayerId == null) return;
+    setActiveTab("profile");
+    if (!players) return;
+    setSelectedPlayer(players.find((p) => p.id === routePlayerId) ?? null);
+  }, [routePlayerId, players]);
+
   // Preselect both H2H slots once the roster is known.
   useEffect(() => {
     if (rankedPlayers.length < 2) return;
@@ -80,8 +97,7 @@ export default function PlayersPage() {
   }, [rankedPlayers]);
 
   const openProfile = (p: Player) => {
-    setSelectedPlayer(p);
-    setActiveTab("profile");
+    navigate(`/players/${p.id}`);
   };
 
   const tabs = [
@@ -113,7 +129,7 @@ export default function PlayersPage() {
             allPlayers={players}
             defaultPlayer={rankedPlayers[0]}
             selectedPlayer={selectedPlayer}
-            onSelect={setSelectedPlayer}
+            onSelect={(p: Player) => navigate(`/players/${p.id}`)}
             player={player ?? null}
             stats={playerStats ?? null}
             eloHistory={eloHistory ?? []}

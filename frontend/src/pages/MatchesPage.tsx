@@ -1,4 +1,5 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
+import { useNavigate, useParams } from "react-router-dom";
 import { useApi } from "../hooks/useApi";
 import { api } from "../api/client";
 import { TabPanel } from "../components/controls/Tabs";
@@ -12,6 +13,26 @@ export default function MatchesPage() {
   const [filterTournament, setFilterTournament] = useState("All");
   const [filterPlayer, setFilterPlayer] = useState("All");
   const [selectedMatchId, setSelectedMatchId] = useState<number | null>(null);
+
+  // Deep links: /matches/:matchId opens the match-detail tab; in-page
+  // selections navigate so the URL always names the match.
+  const navigate = useNavigate();
+  const { matchId } = useParams();
+  const routeMatchId = matchId != null && /^\d+$/.test(matchId) ? Number(matchId) : null;
+
+  useEffect(() => {
+    if (routeMatchId == null) return;
+    setActiveTab("detail");
+    setSelectedMatchId(routeMatchId);
+  }, [routeMatchId]);
+
+  const selectMatch = (id: number | null) => {
+    navigate(id == null ? "/matches" : `/matches/${id}`);
+    if (id != null) {
+      setActiveTab("detail");
+      setSelectedMatchId(id);
+    }
+  };
 
   const { data: upcomingMatches } = useApi(() => api.matches({ upcoming: true, days }), [days]);
   const { data: recentMatches } = useApi(() => api.matches({ limit: 100 }), []);
@@ -121,7 +142,21 @@ export default function MatchesPage() {
                 const odds = oddsMap.get(m.match_id);
                 const bo = (m.legs_to_win ?? 6) * 2 - 1;
                 return (
-                  <div className="card" key={m.match_id} style={{ marginBottom: 8 }}>
+                  <div
+                    className="card clickable"
+                    key={m.match_id}
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`Open match detail: ${m.player1} vs ${m.player2}`}
+                    style={{ marginBottom: 8 }}
+                    onClick={() => selectMatch(m.match_id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        selectMatch(m.match_id);
+                      }
+                    }}
+                  >
                     <div
                       style={{
                         display: "grid",
@@ -256,7 +291,7 @@ export default function MatchesPage() {
             Select a match{" "}
             <select
               value={selectedMatchId ?? ""}
-              onChange={(e) => setSelectedMatchId(Number(e.target.value) || null)}
+              onChange={(e) => selectMatch(Number(e.target.value) || null)}
               style={{ padding: "4px 8px", borderRadius: 6, marginLeft: 8 }}
             >
               <option value="">-- select --</option>

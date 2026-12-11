@@ -4,11 +4,15 @@
 
 # BullzIQ (PDC Darts Analytics)
 
-BullzIQ is a Streamlit app for PDC darts analytics with:
+BullzIQ is a React + FastAPI analytics app for PDC darts with:
 - Elo-based player ratings
 - Match and props modeling
 - Upcoming fixture tracking
 - DraftKings odds ingestion and movement views
+
+The React frontend (`frontend/`) is the primary interface; the original
+Streamlit app (`predictions.py`, `pages/`) remains as the visual-parity
+reference while the migration is finalized.
 
 The project is now **real-data-first** (no automatic demo fallback).
 
@@ -72,7 +76,11 @@ Fixtures can appear before odds snapshots exist.
 - Continuous scheduling in `jobs/scheduler.py` is disabled. Do not deploy an odds worker on Render.
 - Provider requests require both `GITHUB_ACTIONS=true` and `BULLZIQ_NIGHTLY_ODDS_REFRESH=true`; set the refresh permission only on the overnight workflow step.
 
-Production hosting target: Cloudflare serves React, Render serves the read-only FastAPI data routes, and GitHub Actions performs all heavy processing and nightly odds ingestion. Publishing the GH snapshot to the hosted database still needs deployment preparation; the current workflow commits SQLite snapshots.
+Production hosting target: Cloudflare serves React, Render serves the read-only FastAPI data routes, and GitHub Actions performs all heavy processing and nightly odds ingestion. Deployment preparation is in place:
+
+- **Cloudflare Pages (frontend).** `.github/workflows/deploy.yml` builds `frontend/` with `VITE_API_BASE` pointed at the API and publishes `dist/` with wrangler. Configure repository secrets `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` and variables `BULLZIQ_API_BASE` (e.g. `https://bullziq-api.onrender.com/api/v1`) and optionally `CLOUDFLARE_PAGES_PROJECT`. `frontend/public/_redirects` provides the SPA fallback so deep links such as `/players/17` resolve.
+- **Render (API).** `render.yaml` defines the read-only `bullziq-api` service (`uvicorn backend.app:app`, health check `/api/v1/health`). After the first Pages deployment, set `BULLZIQ_ALLOWED_ORIGINS` to the Pages hostname. The nightly workflow's SQLite commit auto-deploys Render, which is how the hosted database receives the GitHub snapshot — no manual publication step.
+- **Data freshness.** A frontend redeploy is only needed for source changes: picks and odds are read live from the API's SQLite, so the nightly data refresh never touches the static bundle.
 
 If fixtures are visible but odds are missing, the most common reason is simply that lines are not open yet.
 

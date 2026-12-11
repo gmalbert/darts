@@ -49,7 +49,7 @@ export default function OddsPage() {
   return (
     <div>
       <div className="page-header">
-        <h2>🧠 BullzIQ Odds Tracker</h2>
+        <h2>📊 Odds Tracker</h2>
       </div>
       <hr className="divider" />
 

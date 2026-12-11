@@ -19,6 +19,7 @@ Health:
 """
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -55,13 +56,26 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS — dev origins.  Lock down for production.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
+# CORS — the Vite dev servers plus any production origins.  The Cloudflare
+# Pages site is cross-origin to this API, so deployments set
+# BULLZIQ_ALLOWED_ORIGINS (comma-separated) to the Pages hostname(s).
+def _allowed_origins() -> list[str]:
+    origins = [
         "http://localhost:5173", "http://127.0.0.1:5173",
         "http://localhost:5174", "http://127.0.0.1:5174",
-    ],
+    ]
+    extra = os.environ.get("BULLZIQ_ALLOWED_ORIGINS", "")
+    origins.extend(
+        origin.strip()
+        for origin in extra.split(",")
+        if origin.strip()
+    )
+    return origins
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_allowed_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

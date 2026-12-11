@@ -1,0 +1,78 @@
+name: Deploy BullzIQ to Cloudflare Pages
+
+# Builds the React frontend against the read-only FastAPI deployment and
+# publishes the static bundle with wrangler.  This pipeline is separate from
+# the nightly data workflow on purpose: odds and picks live in the API's
+# SQLite snapshot, so a data refresh never requires a frontend redeploy —
+# only frontend source changes do.
+#
+# Required repository configuration:
+#   secrets.CLOUDFLARE_API_TOKEN      — token with Cloudflare Pages: Edit
+#   secrets.CLOUDFLARE_ACCOUNT_ID     — the target account
+#   vars.BULLZIQ_API_BASE             — production API base, e.g.
+#                                       https://bullziq-api.onrender.com/api/v1
+#   vars.CLOUDFLARE_PAGES_PROJECT     — Pages project name (default: bullziq)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: bullziq-pages-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build the static site
+        working-directory: frontend
+        env:
+          VITE_API_BASE: ${{ vars.BULLZIQ_API_BASE }}
+        run: npm run build
+
+      - name: Configure wrangler project
+        id: project
+        env:
+          PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+        run: echo "name=${PAGES_PROJECT:-bullziq}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy to Cloudflare Pages
+        working-directory: frontend
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler@4 pages deploy dist --project-name ${{ steps.project.outputs.name }} --branch main
+
+      - name: Verify the deployment
+        env:
+          PAGES_PROJECT: ${{ steps.project.outputs.name }}
+        run: |
+          url="https://$PAGES_PROJECT.pages.dev"
+          for attempt in 1 2 3 4 5; do
+            if curl --fail --silent --show-error --max-time 30 "$url" -o /dev/null; then
+              echo "Deployment is live at $url"
+              exit 0
+            fi
+            echo "Deployment not reachable yet (attempt $attempt/5); waiting..."
+            sleep 20
+          done
+          echo '::error::Cloudflare Pages deployment is not reachable.'
+          exit 1

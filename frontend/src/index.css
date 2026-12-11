@@ -379,6 +379,10 @@ tr.clickable:hover td { background: var(--biq-bg3); }
 tr.is-current td { background: var(--biq-bg3); }
 tr.is-current td:first-child { box-shadow: inset 3px 0 0 var(--biq-accent); }
 
+/* Clickable match cards on the Upcoming tab open the deep-linked detail. */
+.card.clickable { cursor: pointer; }
+.card.clickable:hover { border-color: var(--biq-accent); }
+
 /* ── Responsive ──────────────────────────────────────────────────────────── */
 
 @media (max-width: 992px) {

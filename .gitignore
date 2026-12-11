@@ -95,3 +95,5 @@ parity/diff/
 parity/react/
 parity/streamlit/
 parity/streamlit-nav-test/
+
+*.tsbuildinfo
