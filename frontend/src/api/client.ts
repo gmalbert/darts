@@ -1,8 +1,23 @@
-// The read-only FastAPI service that serves every payload. In production
-// the value is baked at build time from VITE_API_BASE (the Render URL); the
-// localhost default keeps `npm run dev` working out of the box.
+/**
+ * api/client.ts — the API surface the pages consume.
+ *
+ * Two interchangeable implementations:
+ * - remoteApi talks to the read-only FastAPI service (local development).
+ * - staticApi serves the committed snapshot bundle with in-browser filtering
+ *   and calculators (production: VITE_STATIC_DATA_ONLY=true, baked at build
+ *   time for the Cloudflare Pages deployment).
+ */
+import type {
+  Player, PlayerStats, EloHistoryEntry, MatchHistoryEntry,
+  H2HResult, Match, MatchDetail, Tournament, TournamentResult,
+  OddsEntry, OddsHistoryEntry, Pick, SteamEvent,
+  ModelRecord, YearlyStats, EraStats, BulkEloEntry,
+} from "../types";
+import { staticApi } from "./static";
+
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined)
   ?? "http://127.0.0.1:8001/api/v1";
+const STATIC_DATA_ONLY = import.meta.env.VITE_STATIC_DATA_ONLY === "true";
 
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(`${BASE}${path}`);
@@ -20,14 +35,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return res.json();
 }
 
-import type {
-  Player, PlayerStats, EloHistoryEntry, MatchHistoryEntry,
-  H2HResult, Match, MatchDetail, Tournament, TournamentResult,
-  OddsEntry, OddsHistoryEntry, Pick, SteamEvent,
-  ModelRecord, YearlyStats, EraStats, BulkEloEntry,
-} from "../types";
-
-export const api = {
+const remoteApi = {
   health: () => get<{ status: string; player_count: number; tournament_count: number; match_count: number }>("/health"),
   meta: () => get<Record<string, unknown>>("/meta"),
 
@@ -79,3 +87,7 @@ export const api = {
 
   legalFooter: () => get<Record<string, string>>("/legal/footer"),
 };
+
+export type Api = typeof remoteApi;
+
+export const api: Api = STATIC_DATA_ONLY ? staticApi : remoteApi;

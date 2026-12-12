@@ -5,18 +5,20 @@
 **Migration commit:** `4c989da feat: React frontend, FastAPI backend, and parity harness for BullzIQ`
 **Working tree:** clean except `.gitignore` (modified, unstaged)
 
-> **2026-12-11 update — deployment prep complete (Git-integration hosting).** Cloudflare
-> Pages + Render are now wired for the Git-connected model: the Pages project pulls and
-> builds `frontend/` from every push to `main` (root `frontend`, build
-> `npm ci && npm run build`, output `dist`, env `VITE_API_BASE` = the Render URL);
-> `render.yaml` defines the read-only API blueprint with `BULLZIQ_ALLOWED_ORIGINS`;
-> env-driven CORS lives in `backend/app.py`; SPA `_redirects`/`_headers` are committed;
-> and the Plotly bundle moved behind a lazy import (entry JS 5.25 MB → 355 KB). The
-> data workflows' `[skip ci]` commits keep overnight database refreshes from
-> triggering pointless Pages rebuilds. Detail routes `/players/:playerId`,
-> `/matches/:matchId`, `/tournaments/:tournamentId` are implemented with URL-driven
-> selection, plus a 404 route. `parity/smoke_react.ts` now exists (honors `REACT_URL`).
-> The visual-parity height hypothesis below is **disproven** — see Gap 1.
+> **2026-12-11/12 updates — the site is now FULLY STATIC on Cloudflare Pages.** The
+> Render/FastAPI backend is retired from production: `scripts/export_static_site.py`
+> freezes every query-layer payload into `frontend/public/data/snapshots` (837 files,
+> ~5.2 MB, both H2H orientations, per-player/per-match/per-tournament snapshots),
+> `frontend/src/api/static.ts` implements the entire API surface over those snapshots
+> with browser-side filtering and the parity-tested calculators, and `client.ts` gates
+> on `VITE_STATIC_DATA_ONLY` (static in production, FastAPI for local dev only).
+> `render.yaml` is deleted; `nightly.yml`/`seed_db.yml` export + verify + push the
+> bundle (those pushes trigger the Git-connected Pages build; `verify.yml` ignores
+> data-only paths). Detail routes `/players/:playerId`, `/matches/:matchId`,
+> `/tournaments/:tournamentId` are implemented with URL-driven selection, plus a 404
+> route; `parity/smoke_react.ts` exists (honors `REACT_URL`); the Plotly bundle moved
+> behind a lazy import (entry JS 5.25 MB → 355 KB). The visual-parity height hypothesis
+> below is **disproven** — see Gap 1.
 
 ---
 

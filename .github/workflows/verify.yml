@@ -4,6 +4,13 @@ on:
   pull_request:
   push:
     branches: [main, "design/**", "codex/**"]
+    # Nightly data pushes (DB + snapshot bundle) are for the Cloudflare Pages
+    # build, which ignores GitHub path filters; the test suite stays quiet
+    # for them. Any source change still runs the full suite.
+    paths-ignore:
+      - "data_files/bullziq.db"
+      - "data_files/best_bets_today.json"
+      - "frontend/public/data/**"
   workflow_dispatch:
 
 permissions:
