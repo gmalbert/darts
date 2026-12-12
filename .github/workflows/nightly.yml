@@ -79,7 +79,10 @@ jobs:
           if git diff --staged --quiet; then
             echo "No overnight cache changes to commit."
           else
-            git commit -m "chore: publish overnight darts cache [skip ci]" -m "## Overnight data update" -m "- Persist the scheduled odds snapshots in the serving database." -m "- Export best bets from the same cached prices." -m "- Keep provider pulls in GitHub Actions; the website reads saved data."
+            # [CI Skip] is the exact directive Cloudflare Pages documents: these
+            # data-only commits skip both GitHub Actions and the Git-connected
+            # Pages build (the frontend reads data through the API, not the bundle).
+            git commit -m "chore: publish overnight darts cache [CI Skip]" -m "## Overnight data update" -m "- Persist the scheduled odds snapshots in the serving database." -m "- Export best bets from the same cached prices." -m "- Keep provider pulls in GitHub Actions; the website reads saved data."
             git push
           fi
         env:

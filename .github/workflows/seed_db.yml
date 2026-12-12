@@ -86,9 +86,10 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -f data_files/bullziq.db data_files/db_is_real.flag
+          # [CI Skip]: data-only commit — no GitHub Actions run, no Pages rebuild.
           git diff --staged --quiet \
             && echo "No changes to commit" \
-            || git commit -m "chore(db): refresh seeded database [skip ci]"
+            || git commit -m "chore(db): refresh seeded database [CI Skip]"
           git push
 
       - name: Export best bets for Sports Picks Grid
@@ -104,7 +105,7 @@ jobs:
           if git diff --staged --quiet; then
             echo "No best_bets changes to commit."
           else
-            git commit -m "chore: update best_bets_today [skip ci]"
+            git commit -m "chore: update best_bets_today [CI Skip]"
             git push
           fi
         continue-on-error: true

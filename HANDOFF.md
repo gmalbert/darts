@@ -5,11 +5,15 @@
 **Migration commit:** `4c989da feat: React frontend, FastAPI backend, and parity harness for BullzIQ`
 **Working tree:** clean except `.gitignore` (modified, unstaged)
 
-> **2026-12-11 update — deployment prep complete.** Cloudflare Pages + Render are now
-> wired: `deploy.yml` (wrangler Pages deploy with `VITE_API_BASE`), `render.yaml`
-> (read-only API blueprint with `BULLZIQ_ALLOWED_ORIGINS`), env-driven CORS in
-> `backend/app.py`, SPA `_redirects`/`_headers`, and the Plotly bundle moved behind a
-> lazy import (entry JS 5.25 MB → 355 KB). Detail routes `/players/:playerId`,
+> **2026-12-11 update — deployment prep complete (Git-integration hosting).** Cloudflare
+> Pages + Render are now wired for the Git-connected model: the Pages project pulls and
+> builds `frontend/` from every push to `main` (root `frontend`, build
+> `npm ci && npm run build`, output `dist`, env `VITE_API_BASE` = the Render URL);
+> `render.yaml` defines the read-only API blueprint with `BULLZIQ_ALLOWED_ORIGINS`;
+> env-driven CORS lives in `backend/app.py`; SPA `_redirects`/`_headers` are committed;
+> and the Plotly bundle moved behind a lazy import (entry JS 5.25 MB → 355 KB). The
+> data workflows' `[skip ci]` commits keep overnight database refreshes from
+> triggering pointless Pages rebuilds. Detail routes `/players/:playerId`,
 > `/matches/:matchId`, `/tournaments/:tournamentId` are implemented with URL-driven
 > selection, plus a 404 route. `parity/smoke_react.ts` now exists (honors `REACT_URL`).
 > The visual-parity height hypothesis below is **disproven** — see Gap 1.
