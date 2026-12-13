@@ -1,0 +1,20 @@
+# Cloudflare Pages build configuration for the Git-connected darts-951 project.
+#
+# Pages projects created in the wrangler.toml configuration era read their
+# build settings from this file instead of the dashboard: the output directory
+# is the Vite build in frontend/dist (NOT the frontend source root, which
+# would serve raw /src/main.tsx with a non-JS MIME type and a blank page),
+# the build installs and builds the frontend, and VITE_STATIC_DATA_ONLY is
+# baked into both production and preview builds so the bundle serves the
+# committed JSON snapshots with no backend in the request path.
+
+name = "darts-951"
+compatibility_date = "2026-12-12"
+pages_build_output_dir = "frontend/dist"
+
+[build]
+  command = "cd frontend && npm ci && npm run build"
+  build.watch_dir = "frontend"
+
+[vars]
+  VITE_STATIC_DATA_ONLY = "true"
