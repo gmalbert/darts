@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Allow imports from repo root
@@ -28,6 +28,7 @@ except Exception as e:
 OUT_PATH = ROOT / "data_files" / "best_bets_today.json"
 LOOKAHEAD_DAYS = 7
 MIN_EDGE = 0.03
+MAX_QUOTE_AGE = timedelta(hours=30)
 
 
 def _american_to_prob(odds: int | None) -> float | None:
@@ -54,19 +55,24 @@ def _tier(edge: float) -> str:
     return "Standard"
 
 
-def get_bets(session) -> list[dict]:
-    today = date.today()
+def get_bets(session, now=None, coverage=None) -> list[dict]:
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    today = now.date()
     cutoff = today + timedelta(days=LOOKAHEAD_DAYS)
     bets: list[dict] = []
+    if coverage is None:
+        coverage = {}
+    coverage.update(upcoming_match_count=0, priced_match_count=0)
 
     matches = (
         session.query(Match)
         .filter(Match.is_upcoming == True)
-        .filter(Match.match_date >= datetime.combine(today, datetime.min.time()))
+        .filter(Match.match_date > now, Match.winner_id.is_(None))
         .filter(Match.match_date <= datetime.combine(cutoff, datetime.max.time()))
         .all()
     )
 
+    coverage["upcoming_match_count"] = len(matches)
     for match in matches:
         p1: Player | None = session.get(Player, match.player1_id)
         p2: Player | None = session.get(Player, match.player2_id)
@@ -78,22 +84,30 @@ def get_bets(session) -> list[dict]:
         model_prob_p1 = _elo_win_prob(elo1, elo2)
         model_prob_p2 = 1.0 - model_prob_p1
 
-        # Latest odds snapshot
+        # Compare only against a real two-sided pre-match quote captured
+        # within the last nightly cycle. Do not treat missing odds as zero edge.
         snap = (
             session.query(OddsSnapshot)
-            .filter(OddsSnapshot.match_id == match.id)
-            .order_by(desc(OddsSnapshot.snapshot_time))
+            .filter(
+                OddsSnapshot.match_id == match.id,
+                OddsSnapshot.snapshot_time >= now - MAX_QUOTE_AGE,
+                OddsSnapshot.snapshot_time <= now,
+                OddsSnapshot.snapshot_time < match.match_date,
+                OddsSnapshot.book.is_not(None),
+                OddsSnapshot.book != "",
+                (OddsSnapshot.p1_odds <= -100) | (OddsSnapshot.p1_odds >= 100),
+                (OddsSnapshot.p2_odds <= -100) | (OddsSnapshot.p2_odds >= 100),
+            )
+            .order_by(desc(OddsSnapshot.snapshot_time), desc(OddsSnapshot.id))
             .first()
         )
-
-        if snap:
-            implied_p1 = snap.p1_implied or _american_to_prob(snap.p1_odds)
-            implied_p2 = snap.p2_implied or _american_to_prob(snap.p2_odds)
-        else:
-            implied_p1 = implied_p2 = None
-
-        edge_p1 = (model_prob_p1 - implied_p1) if implied_p1 is not None else 0.0
-        edge_p2 = (model_prob_p2 - implied_p2) if implied_p2 is not None else 0.0
+        if not snap:
+            continue
+        coverage["priced_match_count"] += 1
+        implied_p1 = snap.p1_implied or _american_to_prob(snap.p1_odds)
+        implied_p2 = snap.p2_implied or _american_to_prob(snap.p2_odds)
+        edge_p1 = model_prob_p1 - implied_p1
+        edge_p2 = model_prob_p2 - implied_p2
 
         # Pick best edge
         if edge_p1 >= edge_p2 and edge_p1 >= MIN_EDGE:
@@ -131,6 +145,8 @@ def get_bets(session) -> list[dict]:
             "confidence": confidence,
             "edge":       edge,
             "odds":       odds,
+            "bookmaker":  snap.book,
+            "quote_timestamp": snap.snapshot_time.replace(tzinfo=timezone.utc).isoformat(),
             "tier":       _tier(edge),
             "notes":      tournament_name,
         })
@@ -140,14 +156,23 @@ def get_bets(session) -> list[dict]:
 
 def main() -> None:
     status = "ok"
+    coverage = {"upcoming_match_count": 0, "priced_match_count": 0}
+    note = ""
     if not DB_AVAILABLE:
         print("[darts export] DB not available — writing empty output")
         bets: list[dict] = []
         status = "pipeline_failed"
+        note = "Darts database unavailable."
     else:
         with SessionLocal() as session:
-            bets = get_bets(session)
+            bets = get_bets(session, coverage=coverage)
         status = "ok" if bets else "no_picks"
+        if not coverage["upcoming_match_count"]:
+            note = "No upcoming fixtures in the cached schedule."
+        elif not coverage["priced_match_count"]:
+            note = "Upcoming fixtures exist, but no fresh two-sided pre-match prices were cached."
+        elif not bets:
+            note = "Priced fixtures exist, but none met the minimum edge."
 
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -161,6 +186,8 @@ def main() -> None:
             "lookahead_days": LOOKAHEAD_DAYS,
             "source_commit": os.getenv("GITHUB_SHA", ""),
             "total_bets":    len(bets),
+            "note":          note,
+            **coverage,
         },
         "bets": bets,
     }

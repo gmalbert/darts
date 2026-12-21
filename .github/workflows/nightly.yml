@@ -7,6 +7,11 @@ on:
     - cron: '0 7 * * *'
   workflow_dispatch:
 
+# Both jobs publish the same files; check out after obtaining the shared lock.
+concurrency:
+  group: darts-snapshot-publish-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
@@ -17,6 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.ref_name }}
           token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 1
 
