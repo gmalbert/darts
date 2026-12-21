@@ -24,6 +24,11 @@ on:
       - "scrapers/odds_api.py"
       - ".github/workflows/seed_db.yml"
 
+# Both jobs publish the same files; check out after obtaining the shared lock.
+concurrency:
+  group: darts-snapshot-publish-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: write   # needed to commit the DB back to the repo
 
@@ -36,6 +41,7 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.ref_name }}
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Python 3.11
@@ -49,10 +55,6 @@ jobs:
 
       # Scheduled runs are incremental; pushes and opted-in manual runs are full rebuilds.
       - name: Run real-data seed
-        env:
-          # These are separate providers; keep both credentials available.
-          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
-          ODDS_API_IO_KEY: ${{ secrets.ODDS_API_IO_KEY }}
         run: |
           if [[ "${{ github.event_name }}" == "schedule" || ( "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.full_rebuild }}" != "true" ) ]]; then
             python -m db.seed_real --refresh-only
@@ -101,9 +103,6 @@ jobs:
           git push
 
       - name: Export best bets for Sports Picks Grid
-        env:
-          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
-          ODDS_API_IO_KEY: ${{ secrets.ODDS_API_IO_KEY }}
         run: python scripts/export_best_bets.py
         continue-on-error: true
 

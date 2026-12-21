@@ -1,10 +1,10 @@
 """
-scrapers/odds_api.py — odds-api.io integration for DraftKings/Bet365 darts lines.
+scrapers/odds_api.py — odds-api.io integration for selected-book darts lines.
 
 Docs: https://docs.odds-api.io/
 Base URL: https://api.odds-api.io/v3
 Sport slug: darts
-Free tier: 100 req/hour, bookmakers selected in the account (DraftKings + Bet365).
+Bookmakers are read from the account selection; no selection is changed.
 
 Usage:
     from scrapers.odds_api import fetch_darts_odds, upsert_odds_snapshot
@@ -15,6 +15,7 @@ with BULLZIQ_NIGHTLY_ODDS_REFRESH=true and ODDS_API_IO_KEY configured.
 
 from __future__ import annotations
 
+import math
 import os
 import time
 from datetime import datetime, timedelta, timezone
@@ -30,12 +31,11 @@ SPORT = "darts"
 
 # Bookmakers selected for this account.
 # The ML market returns decimal odds; we convert to American integers.
-BOOKMAKERS = ["DraftKings", "Bet365"]
+BOOKMAKER_PREFERENCE = ["DraftKings", "Bet365"]
 ODDS_BATCH_SIZE = 10  # odds-api.io /odds/multi limit
 REQUEST_BUDGET_PER_HOUR = int(os.getenv("ODDS_API_IO_REQUEST_BUDGET", "20"))
-# Bet365 is the selected book with current darts coverage; keep this override
-# configurable if the account’s selected books change again.
-EVENT_BOOKMAKER_FILTER = os.getenv("ODDS_API_IO_EVENT_BOOKMAKER", BOOKMAKERS[1])
+# An explicit event filter is optional, separate from price entitlements.
+EVENT_BOOKMAKER_FILTER = os.getenv("ODDS_API_IO_EVENT_BOOKMAKER", "")
 _request_times: list[float] = []
 
 # Placeholder names used by odds-api.io before draw brackets are set.
@@ -64,7 +64,7 @@ def _utc_now_naive() -> datetime:
 def _is_real_player(name: str) -> bool:
     """Return False for bracket-placeholder names that aren't real players yet."""
     n = name.strip().lower()
-    return not any(n.startswith(p) for p in _PLACEHOLDER_PREFIXES)
+    return bool(n) and not any(n.startswith(p) for p in _PLACEHOLDER_PREFIXES)
 
 
 def _decimal_to_american(decimal_odds: float) -> int:
@@ -106,13 +106,13 @@ def _get(path: str, params: dict) -> requests.Response | None:
         resp = requests.get(f"{BASE_URL}/{path}", params=params, timeout=15)
         return resp
     except requests.RequestException as exc:
-        print(f"odds-api.io request failed ({path}): {exc}")
+        print(f"odds-api.io request failed ({path}): {type(exc).__name__}")
         return None
 
 
 def _fetch_all_darts_events() -> list[dict]:
     """
-    Paginate /events for all pending/live darts events.
+    Paginate /events for all pending darts events.
     Results are cached for EVENT_CACHE_TTL_SEC (30 min) to conserve the
     100 req/hr budget — callers receive the cached list at zero API cost.
     """
@@ -127,7 +127,7 @@ def _fetch_all_darts_events() -> list[dict]:
     while True:
         event_params = {
             "sport": SPORT,
-            "status": "pending,live",
+            "status": "pending",
             "limit": limit,
             "skip": skip,
         }
@@ -141,8 +141,7 @@ def _fetch_all_darts_events() -> list[dict]:
             break
         if resp.status_code != 200:
             print(
-                f"odds-api.io events request returned HTTP {resp.status_code}: "
-                f"{resp.text[:240]}"
+                f"odds-api.io events request returned HTTP {resp.status_code}."
             )
             break
         page = resp.json()
@@ -161,7 +160,7 @@ def _fetch_all_darts_events() -> list[dict]:
 
 def fetch_darts_events() -> list[dict]:
     """
-    Return all pending/live darts events from odds-api.io with resolved player names.
+    Return all pending darts events from odds-api.io with resolved player names.
     Each dict has: event_id, player1, player2, commence_time, league_name.
     Does NOT fetch odds (costs 1 req/event); use fetch_darts_odds() for that.
     """
@@ -179,6 +178,33 @@ def fetch_darts_events() -> list[dict]:
         for e in events
         if _is_real_player(e.get("home", "")) and _is_real_player(e.get("away", ""))
     ]
+
+
+def _selected_bookmakers() -> list[str]:
+    """Read the current entitlement rather than sending a stale fixed list."""
+    response = _get("bookmakers/selected", {})
+    if response is None or response.status_code != 200:
+        status = response.status_code if response is not None else "no response"
+        print(f"odds-api.io selected bookmakers unavailable ({status}).")
+        return []
+    try:
+        payload = response.json()
+    except ValueError:
+        print("odds-api.io returned invalid selected-bookmaker JSON.")
+        return []
+    if isinstance(payload, dict):
+        payload = payload.get("bookmakers", payload.get("selectedBookmakers", payload.get("selected", [])))
+    if not isinstance(payload, list):
+        return []
+    names = [
+        item if isinstance(item, str) else item.get("name") if isinstance(item, dict) else None
+        for item in payload
+    ]
+    selected = list(dict.fromkeys(name.strip() for name in names
+                                  if isinstance(name, str) and name.strip()))
+    return sorted(selected, key=lambda name: (
+        BOOKMAKER_PREFERENCE.index(name) if name in BOOKMAKER_PREFERENCE else len(BOOKMAKER_PREFERENCE)
+    ))
 
 
 def fetch_darts_odds(
@@ -208,7 +234,8 @@ def fetch_darts_odds(
         print("odds-api.io: no darts events found.")
         return []
 
-    cutoff = datetime.now(timezone.utc) + timedelta(days=days_ahead)
+    now = datetime.now(timezone.utc)
+    cutoff = now + timedelta(days=days_ahead)
 
     # Filter to resolved-name events within the time window
     candidate_events = []
@@ -217,13 +244,20 @@ def fetch_darts_odds(
             continue
         try:
             start = datetime.fromisoformat(e["date"].replace("Z", "+00:00"))
-        except (KeyError, ValueError):
+        except (KeyError, AttributeError, ValueError):
             continue
-        if start <= cutoff:
+        if start.tzinfo is not None and now < start <= cutoff:
             candidate_events.append(e)
 
     print(f"odds-api.io: {len(events)} darts events total, "
           f"{len(candidate_events)} within {days_ahead}d with resolved names.")
+
+    if not candidate_events:
+        return []
+    bookmakers = _selected_bookmakers()
+    if not bookmakers:
+        print("odds-api.io: no selected bookmakers; keeping fixtures without prices.")
+        return []
 
     results: list[dict] = []
     requests_used = 0
@@ -238,7 +272,8 @@ def fetch_darts_odds(
         event_ids = ",".join(str(event["id"]) for event in batch)
         resp = _get("odds/multi", {
             "eventIds": event_ids,
-            "bookmakers": ",".join(BOOKMAKERS),
+            "bookmakers": ",".join(bookmakers),
+            "markets": "ML",
         })
         requests_used += 1
         if resp is None:
@@ -247,11 +282,22 @@ def fetch_darts_odds(
         if resp.status_code != 200:
             key = str(resp.status_code)
             status_counts[key] = status_counts.get(key, 0) + 1
+            if resp.status_code in {401, 403, 429}:
+                print(f"odds-api.io price access failed (HTTP {key}); stopping further price requests.")
+                break
             continue
 
-        payload = resp.json()
+        try:
+            payload = resp.json()
+        except ValueError:
+            status_counts["invalid_json"] = status_counts.get("invalid_json", 0) + 1
+            continue
+        captured_at = _utc_now_iso()
+        batch_ids = {str(event["id"]) for event in batch}
         response_events = payload if isinstance(payload, list) else [payload]
         for data in response_events:
+            if not isinstance(data, dict) or str(data.get("id", "")) not in batch_ids:
+                continue
             bookmakers_data = data.get("bookmakers", {})
             if not bookmakers_data:
                 empty_bookmakers += 1
@@ -261,7 +307,7 @@ def fetch_darts_odds(
             ml_home: float | None = None
             ml_away: float | None = None
             book_used: str = ""
-            for bk_name in BOOKMAKERS:
+            for bk_name in bookmakers:
                 markets = bookmakers_data.get(bk_name)
                 if not markets:
                     continue
@@ -270,8 +316,10 @@ def fetch_darts_odds(
                     continue
                 o = ml_market["odds"][0]
                 try:
-                    ml_home = float(o["home"])
-                    ml_away = float(o["away"])
+                    home, away = float(o["home"]), float(o["away"])
+                    if not all(math.isfinite(price) and price > 1 for price in (home, away)):
+                        continue
+                    ml_home, ml_away = home, away
                     book_used = bk_name
                     break
                 except (KeyError, TypeError, ValueError):
@@ -291,7 +339,7 @@ def fetch_darts_odds(
                 "p1_implied": _decimal_to_implied(ml_home),
                 "p2_implied": _decimal_to_implied(ml_away),
                 "book": book_used,
-                "fetched_at": _utc_now_iso(),
+                "fetched_at": captured_at,
             })
 
     diagnostics = ", ".join(f"HTTP {k}: {v}" for k, v in status_counts.items())

@@ -7,7 +7,7 @@ Pipeline
 2. Scrape the public PDC results feed → raw_matches SQLite table
 3. Import raw_matches into ORM (Player, Tournament, Match, EloHistory)
 4. Compute Elo ratings chronologically over all historical matches
-5. Fetch live DraftKings odds via odds-api.io (if ODDS_API_IO_KEY is set)
+5. Restore future fixtures and their cached quotes; refresh odds only when opted in
 6. Write data_files/db_is_real.flag so ensure_seeded() skips demo data
 
 Usage
@@ -97,6 +97,58 @@ def _utc_now_naive() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+def _capture_future_matches(now: datetime) -> list[dict]:
+    """Copy stable identities, not ORM IDs that get reassigned on rebuild."""
+    from sqlalchemy import inspect
+
+    if not inspect(engine).has_table("matches"):
+        return []
+    with SessionLocal() as session:
+        return [
+            {
+                "player1": match.player1_rel.name,
+                "player2": match.player2_rel.name,
+                "tournament": match.tournament.tournament_type,
+                "match_date": match.match_date,
+                "round_name": match.round_name,
+                "legs_to_win": match.legs_to_win,
+                "sets_to_win": match.sets_to_win,
+                "quotes": [
+                    {key: getattr(quote, key) for key in (
+                        "p1_odds", "p2_odds", "p1_implied", "p2_implied",
+                        "book", "snapshot_time",
+                    )}
+                    for quote in match.odds_snapshots
+                ],
+            }
+            for match in session.query(Match).filter(
+                Match.is_upcoming.is_(True), Match.match_date > now,
+                Match.winner_id.is_(None),
+            )
+            if match.player1_rel and match.player2_rel and match.tournament
+        ]
+
+
+def _restore_future_matches(session, fixtures, player_ids, tournament_ids):
+    for fixture in fixtures:
+        tournament_id = tournament_ids.get(fixture["tournament"])
+        if tournament_id is None:
+            continue
+        match = Match(
+            tournament_id=tournament_id,
+            player1_id=player_ids[fixture["player1"]],
+            player2_id=player_ids[fixture["player2"]],
+            match_date=fixture["match_date"],
+            round_name=fixture["round_name"],
+            legs_to_win=fixture["legs_to_win"],
+            sets_to_win=fixture["sets_to_win"],
+            is_upcoming=True,
+        )
+        session.add(match)
+        session.flush()
+        session.add_all(OddsSnapshot(match_id=match.id, **q) for q in fixture["quotes"])
+
+
 # ── Main pipeline ──────────────────────────────────────────────────────────────
 
 def run(
@@ -112,6 +164,7 @@ def run(
     LOCK_PATH.write_text(f"started={_utc_now_iso()}\n")
 
     try:
+        fixtures = _capture_future_matches(_utc_now_naive())
         # ── 1. Clean existing tables ───────────────────────────────────────────
         if refresh_only:
             print("Rebuilding ORM tables from existing raw data + refreshed scrape...")
@@ -139,12 +192,6 @@ def run(
             recent_only=refresh_only,
         )
 
-        # Preserve the last good ORM database if an incremental source refresh
-        # fails. Rebuild only after the raw scrape has completed successfully.
-        if refresh_only:
-            Base.metadata.drop_all(engine)
-            init_db()
-
         # ── 3. Load raw matches ───────────────────────────────────────────────
         conn = sqlite3.connect(str(DB_PATH))
         try:
@@ -152,9 +199,6 @@ def run(
                 "SELECT * FROM raw_matches ORDER BY year, COALESCE(match_date, '1970-01-01')",
                 conn,
             )
-        except Exception as exc:
-            print(f"Could not read raw_matches: {exc}")
-            return
         finally:
             conn.close()
 
@@ -164,6 +208,9 @@ def run(
                 "Real seeding aborted; demo fallback is disabled."
             )
 
+        if refresh_only:
+            Base.metadata.drop_all(engine)
+            init_db()
         print(f"Loaded {len(raw_df)} raw matches from the public PDC feed")
 
         # ── 4. Build ORM entities ─────────────────────────────────────────────
@@ -195,6 +242,8 @@ def run(
             for col in ("player1", "player2"):
                 all_names |= set(raw_df[col].dropna().str.strip().tolist())
             all_names.discard("")
+            all_names.update(fixture[side] for fixture in fixtures
+                             for side in ("player1", "player2"))
 
             player_id_map: dict[str, int] = {}
             for pname in sorted(all_names):
@@ -316,7 +365,9 @@ def run(
                     if p_obj:
                         p_obj.elo = round(final_elo, 1)
 
+            _restore_future_matches(s, fixtures, player_id_map, tourn_db)
             s.commit()
+            print(f"Restored {len(fixtures)} future fixtures from the last cache.")
             print(f"Imported {match_count} historical matches.")
             print(f"Wrote {len(elo_batch)} EloHistory records.")
 
@@ -374,9 +425,8 @@ def _refresh_odds() -> None:
     print(f"  {len(events)} events with resolved player names.")
 
     print("Fetching live darts odds (odds-api.io, next 7 days)...")
-    # Pass raw_events=None — the 30-min cache in odds_api.py means no re-pagination.
-    # days_ahead=7: request odds for events in the seeding window (1 call each).
-    odds = fetch_darts_odds(days_ahead=7)
+    # The event discovery cache is already warm; the odds call is batched.
+    odds = fetch_darts_odds(days_ahead=7) if events else []
     odds_by_event: dict[str, dict] = {o["event_id"]: o for o in odds}
 
     if not events:
@@ -388,15 +438,13 @@ def _refresh_odds() -> None:
         tourn_by_type: dict[str, int] = {
             t.tournament_type: t.id for t in s.query(Tournament).all()
         }
-        default_tourn_id = next(iter(tourn_by_type.values()), None)
-
         stubs_created = 0
         odds_written = 0
 
         for ev in events:
             p1 = _fuzzy_player(ev["player1"], players)
             p2 = _fuzzy_player(ev["player2"], players)
-            if not p1 or not p2:
+            if not p1 or not p2 or p1.id == p2.id:
                 continue
 
             tourn_id = _league_to_tournament_id(
@@ -405,17 +453,22 @@ def _refresh_odds() -> None:
             if not tourn_id:
                 continue  # skip non-PDC-major events
 
-            commence_dt = (
-                datetime.fromisoformat(ev["commence_time"].rstrip("Z"))
-                if ev.get("commence_time")
-                else _utc_now_naive()
-            )
+            try:
+                commence = datetime.fromisoformat(ev["commence_time"].replace("Z", "+00:00"))
+            except (KeyError, AttributeError, ValueError):
+                continue
+            if commence.tzinfo is None:
+                continue
+            commence_dt = commence.astimezone(timezone.utc).replace(tzinfo=None)
+            if commence_dt <= _utc_now_naive():
+                continue
 
-            # Find or create the upcoming match stub
+            # An exact scheduled identity prevents a second meeting between the
+            # same players from inheriting the first event's market.
             m = (
                 s.query(Match)
-                .filter_by(player1_id=p1.id, player2_id=p2.id, is_upcoming=True)
-                .filter(Match.match_date >= _utc_now_naive())
+                .filter_by(tournament_id=tourn_id, player1_id=p1.id,
+                           player2_id=p2.id, is_upcoming=True, match_date=commence_dt)
                 .first()
             )
             if not m:
@@ -433,14 +486,19 @@ def _refresh_odds() -> None:
             # Attach odds snapshot if available for this event
             ev_odds = odds_by_event.get(ev["event_id"])
             if ev_odds:
+                captured = datetime.fromisoformat(ev_odds["fetched_at"]).astimezone(
+                    timezone.utc
+                ).replace(tzinfo=None)
+                if captured >= commence_dt:
+                    continue
                 snap = OddsSnapshot(
                     match_id=m.id,
                     p1_odds=ev_odds["p1_odds"],
                     p2_odds=ev_odds["p2_odds"],
                     p1_implied=ev_odds["p1_implied"],
                     p2_implied=ev_odds["p2_implied"],
-                    book=ev_odds.get("book", "DraftKings"),
-                    snapshot_time=_utc_now_naive(),
+                    book=ev_odds["book"],
+                    snapshot_time=captured,
                 )
                 s.add(snap)
                 odds_written += 1
