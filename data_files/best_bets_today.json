@@ -1,16 +1,16 @@
 {
   "meta": {
     "sport": "Darts",
-    "generated_at": "2026-12-30T10:22:49.253239+00:00",
+    "generated_at": "2026-12-30T14:55:50.257133+00:00",
     "model_version": "1.0.0",
     "season": "2026",
     "status": "no_picks",
     "tier_definition": "edge-v1",
     "lookahead_days": 7,
-    "source_commit": "0d9f42d0b078366bb2a21dee6e3900dcfb3fb853",
+    "source_commit": "90979c54ed6757c73a3c226f7f6170e480a0a0a9",
     "total_bets": 0,
     "note": "Upcoming fixtures exist, but no fresh two-sided pre-match prices were cached.",
-    "upcoming_match_count": 5,
+    "upcoming_match_count": 7,
     "priced_match_count": 0
   },
   "bets": []
